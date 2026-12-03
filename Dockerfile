@@ -1,5 +1,5 @@
 # Build stage
-FROM golang:1.25-alpine3.22 AS builder
+FROM golang:1.27-alpine3.24 AS builder
 
 # The cmd/ directory to build
 ARG BOT=all
@@ -23,7 +23,7 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
     ./cmd/${BOT}
 
 # Runner stage
-FROM alpine:3.22 AS runner
+FROM alpine:3.24 AS runner
 
 # Install run deps
 RUN apk add --no-cache ca-certificates curl
