@@ -34,6 +34,7 @@ type chatStore interface {
 	UpgradeWebhookAuth(ctx context.Context, chat *storage.Chat) error
 	ReissueWebhookURL(ctx context.Context, chatID int64, botType string) (int64, error)
 	ClaimLegacyWarning(ctx context.Context, chat *storage.Chat, interval time.Duration) (bool, error)
+	ClaimUpgradeWarning(ctx context.Context, chat *storage.Chat, interval time.Duration) (bool, error)
 }
 
 // TelegramService provides common functionality for Telegram bots
@@ -225,6 +226,7 @@ func (s *TelegramService) SendMessageWithResult(chatID int64, text string) (*mod
 }
 
 // sendMessage sends a message with the optional reply markup to a Telegram chat, and records the delivery in the chat storage.
+// If Telegram reports that the chat is a group upgraded to a supergroup, it tries to warn the supergroup and returns the error of the send.
 func (s *TelegramService) sendMessage(chatID int64, text string, replyMarkup models.ReplyMarkup) (*models.Message, error) {
 	ctx := context.Background()
 	params := &bot.SendMessageParams{
@@ -238,6 +240,10 @@ func (s *TelegramService) sendMessage(chatID int64, text string, replyMarkup mod
 	}
 
 	msg, err := s.bot.SendMessage(ctx, params)
+	var migrateErr *bot.MigrateError
+	if errors.As(err, &migrateErr) {
+		s.warnAboutUpgradedGroup(ctx, chatID, int64(migrateErr.MigrateToChatID))
+	}
 	err = redactBotToken(err)
 
 	// Update chat status based on delivery result

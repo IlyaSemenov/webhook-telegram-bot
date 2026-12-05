@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -52,9 +53,10 @@ type telegramRequest struct {
 // telegramServer is a fake Telegram Bot API that records requests and the texts of sent messages.
 type telegramServer struct {
 	*httptest.Server
-	requests   []telegramRequest
-	sentTexts  []string
-	failMethod string // Method that responds with an error
+	requests      []telegramRequest
+	sentTexts     []string
+	failMethod    string           // Method that responds with an error
+	upgradedChats map[string]int64 // Supergroup IDs keyed by the chat_id of a request, which responds with the upgrade error
 }
 
 func newTelegramServer(t *testing.T) *telegramServer {
@@ -71,6 +73,11 @@ func newTelegramServer(t *testing.T) *telegramServer {
 		}
 
 		w.Header().Set("Content-Type", "application/json")
+		if newChatID, upgraded := server.upgradedChats[r.FormValue("chat_id")]; upgraded {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = fmt.Fprintf(w, `{"ok":false,"error_code":400,"description":"Bad Request: group chat was upgraded to a supergroup chat","parameters":{"migrate_to_chat_id":%d}}`, newChatID)
+			return
+		}
 		switch method {
 		case server.failMethod:
 			w.WriteHeader(http.StatusBadRequest)

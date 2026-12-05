@@ -31,6 +31,7 @@ type Chat struct {
 	WebhookAuth     string    `docstore:"webhook_auth"`      // Kind of accepted webhook URLs, one of the WebhookAuth constants
 	WebhookIssuedAt int64     `docstore:"webhook_issued_at"` // Issue time of the webhook URL in Unix seconds; zero for records created before tokens
 	LegacyWarnedAt  time.Time `docstore:"legacy_warned_at"`  // Time of the last warning about a rejected URL without a token
+	UpgradeWarnedAt time.Time `docstore:"upgrade_warned_at"` // Time of the last attempt to warn that the group was upgraded to a supergroup
 
 	// DocstoreRevision is the docstore revision, which makes an update fail if the record changed since it was read.
 	DocstoreRevision interface{}
@@ -182,12 +183,40 @@ func (s *ChatStorage) ReissueWebhookURL(ctx context.Context, chatID int64, botTy
 // The chat may not be warned if it was warned less than interval ago, or if its record changed since it was read,
 // which happens when concurrent requests claim the warning.
 func (s *ChatStorage) ClaimLegacyWarning(ctx context.Context, chat *Chat, interval time.Duration) (bool, error) {
+	return s.claimWarning(ctx, chat, "legacy_warned_at", func(chat *Chat) time.Time { return chat.LegacyWarnedAt }, interval)
+}
+
+// ClaimUpgradeWarning reports whether the caller may now try to warn the supergroup that the group was upgraded to,
+// and records the attempt in the record of the group if so. The attempt is not allowed in the cases that ClaimLegacyWarning describes.
+func (s *ChatStorage) ClaimUpgradeWarning(ctx context.Context, chat *Chat, interval time.Duration) (bool, error) {
+	return s.claimWarning(ctx, chat, "upgrade_warned_at", func(chat *Chat) time.Time { return chat.UpgradeWarnedAt }, interval)
+}
+
+// claimWarning reports whether the caller may now try to send a warning, given the time of the last attempt in the field that warnedAt reads,
+// and records the attempt in the field if so.
+func (s *ChatStorage) claimWarning(ctx context.Context, chat *Chat, field docstore.FieldPath, warnedAt func(*Chat) time.Time, interval time.Duration) (bool, error) {
 	now := time.Now()
-	if now.Sub(chat.LegacyWarnedAt) < interval {
+	if now.Sub(warnedAt(chat)) < interval {
 		return false, nil
 	}
 
-	err := s.collection.Update(ctx, chat, docstore.Mods{"legacy_warned_at": now})
+	// An update of a record without a revision, stored before tokens, does not detect concurrent claims,
+	// so such a record gets a revision first and is read again.
+	// Writing the creation time, which never changes, keeps the time of the last attempt even if this copy of the record is outdated.
+	if chat.DocstoreRevision == nil {
+		key := &Chat{ChatID: chat.ChatID, BotType: chat.BotType}
+		if err := s.collection.Update(ctx, key, docstore.Mods{"created_at": chat.CreatedAt}); err != nil {
+			return false, err
+		}
+		stored, err := s.GetChat(ctx, chat.ChatID, chat.BotType)
+		// An eventually consistent read may still return the record without a revision; a later request can try again then
+		if err != nil || stored == nil || stored.DocstoreRevision == nil {
+			return false, err
+		}
+		return s.claimWarning(ctx, stored, field, warnedAt, interval)
+	}
+
+	err := s.collection.Update(ctx, chat, docstore.Mods{field: now})
 	// A changed revision gives FailedPrecondition, or NotFound in MongoDB, as does a deleted record
 	if code := gcerrors.Code(err); code == gcerrors.FailedPrecondition || code == gcerrors.NotFound {
 		return false, nil

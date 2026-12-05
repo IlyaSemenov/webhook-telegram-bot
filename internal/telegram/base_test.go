@@ -2,11 +2,15 @@ package telegram
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"log"
 	"os"
+	"slices"
 	"strings"
 	"testing"
+
+	"webhook-telegram-bot/internal/storage"
 
 	"github.com/go-telegram/bot"
 )
@@ -125,6 +129,45 @@ func TestTelegramServiceLogsDoNotContainBotToken(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSendMessageToUpgradedGroup(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("warns the supergroup once per interval", func(t *testing.T) {
+		service, collection, server := newWebhookService(t)
+		if err := collection.Put(ctx, &storage.Chat{ChatID: 1, BotType: "test", WebhookAuth: storage.WebhookAuthToken}); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		server.upgradedChats = map[string]int64{"1": -1002}
+
+		for range 2 {
+			if err := service.SendMessage(1, "text"); err == nil {
+				t.Error("expected an error")
+			}
+		}
+
+		var warnings []string
+		for _, request := range server.requests {
+			if request.form.Get("chat_id") == "-1002" {
+				warnings = append(warnings, request.form.Get("text"))
+			}
+		}
+		if !slices.Equal(warnings, []string{upgradeWarningText}) {
+			t.Errorf("messages to the supergroup = %q, want one warning", warnings)
+		}
+	})
+
+	t.Run("does not warn without a record of the group", func(t *testing.T) {
+		service, _, server := newWebhookService(t)
+		server.upgradedChats = map[string]int64{"1": -1002}
+
+		if err := service.SendMessage(1, "text"); err == nil {
+			t.Error("expected an error")
+		}
+
+		checkRequests(t, server, "sendMessage")
+	})
 }
 
 func TestIsBotBlockedError(t *testing.T) {

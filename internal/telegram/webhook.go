@@ -24,6 +24,13 @@ const legacyWarningText = "⚠️ A webhook request with an outdated URL was rej
 // legacyWarningInterval is the shortest interval between warnings about rejected URLs without a token to one chat from one bot.
 const legacyWarningInterval = 24 * time.Hour
 
+// upgradeWarningText tells a supergroup how to replace the webhook URLs of its former group.
+const upgradeWarningText = "⚠️ Webhook URLs issued before this group became a supergroup no longer deliver events. " +
+	"Run /webhook here, then update the URL in each affected webhook, keeping its query parameters."
+
+// upgradeWarningInterval is the shortest interval between upgrade warnings from one bot to one supergroup.
+const upgradeWarningInterval = 24 * time.Hour
+
 // maxWebhookBodySize is the largest accepted webhook body, equal to the 25 MB cap of GitHub webhook payloads.
 const maxWebhookBodySize = 25 << 20
 
@@ -149,5 +156,26 @@ func (s *TelegramService) warnAboutLegacyWebhook(ctx context.Context, chat *stor
 	}
 	if claimed {
 		s.SendMessageOrLogError(chat.ChatID, legacyWarningText)
+	}
+}
+
+// warnAboutUpgradedGroup claims a warning in the record of the former group and sends it to the supergroup.
+// It sends nothing if the group has no record.
+func (s *TelegramService) warnAboutUpgradedGroup(ctx context.Context, chatID int64, supergroupID int64) {
+	chat, err := s.chatStorage.GetChat(ctx, chatID, s.botId)
+	if err != nil {
+		log.Printf("Failed to get the record of %s chat %d: %v", s.botId, chatID, err)
+		return
+	}
+	if chat == nil {
+		return
+	}
+	claimed, err := s.chatStorage.ClaimUpgradeWarning(ctx, chat, upgradeWarningInterval)
+	if err != nil {
+		log.Printf("Failed to claim the upgrade warning of %s chat %d: %v", s.botId, chatID, err)
+		return
+	}
+	if claimed {
+		s.SendMessageOrLogError(supergroupID, upgradeWarningText)
 	}
 }

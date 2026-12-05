@@ -396,3 +396,53 @@ func TestClaimLegacyWarning(t *testing.T) {
 		}
 	})
 }
+
+func TestClaimUpgradeWarning(t *testing.T) {
+	ctx := context.Background()
+	const interval = 24 * time.Hour
+
+	t.Run("claims once per interval regardless of the legacy warning", func(t *testing.T) {
+		chatStorage, collection := newChatStorage(t)
+		putChats(t, collection, &Chat{ChatID: 1, BotType: "github", WebhookAuth: WebhookAuthToken, LegacyWarnedAt: time.Now()})
+
+		claimed, err := chatStorage.ClaimUpgradeWarning(ctx, getChat(t, chatStorage, 1, "github"), interval)
+		if err != nil || !claimed {
+			t.Fatalf("first claim = %v, %v, want true", claimed, err)
+		}
+		chat := getChat(t, chatStorage, 1, "github")
+		if time.Since(chat.UpgradeWarnedAt) > time.Minute {
+			t.Errorf("UpgradeWarnedAt = %v, want the time of the claim", chat.UpgradeWarnedAt)
+		}
+		claimed, err = chatStorage.ClaimUpgradeWarning(ctx, chat, interval)
+		if err != nil || claimed {
+			t.Errorf("second claim within the interval = %v, %v, want false", claimed, err)
+		}
+	})
+
+	t.Run("claims once with records created before tokens, read before and after the claim", func(t *testing.T) {
+		chatStorage, collection := newChatStorage(t)
+		record := legacyChat(1, "github")
+		putLegacyChats(t, collection, record)
+		// A copy without a revision that a concurrent request read before the claim
+		outdated := getChat(t, chatStorage, 1, "github")
+
+		claimed, err := chatStorage.ClaimUpgradeWarning(ctx, getChat(t, chatStorage, 1, "github"), interval)
+		if err != nil || !claimed {
+			t.Fatalf("first claim = %v, %v, want true", claimed, err)
+		}
+		warnedAt := getChat(t, chatStorage, 1, "github").UpgradeWarnedAt
+		claimed, err = chatStorage.ClaimUpgradeWarning(ctx, outdated, interval)
+		if err != nil || claimed {
+			t.Errorf("claim with the copy read before the first claim = %v, %v, want false", claimed, err)
+		}
+		claimed, err = chatStorage.ClaimUpgradeWarning(ctx, getChat(t, chatStorage, 1, "github"), interval)
+		if err != nil || claimed {
+			t.Errorf("claim with a copy read after the outdated one = %v, %v, want false", claimed, err)
+		}
+
+		chat := getChat(t, chatStorage, 1, "github")
+		if !chat.UpgradeWarnedAt.Equal(warnedAt) || !chat.UpdatedAt.Equal(record["updated_at"].(time.Time)) || chat.WebhookAuth != WebhookAuthAny {
+			t.Errorf("chat = %+v, want the time of the first claim with the update time and the webhook state unchanged", chat)
+		}
+	})
+}

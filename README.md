@@ -15,6 +15,10 @@ Keep the URL private: anyone who has it can send notifications to the chat throu
 If the URL leaks, press **Reissue URL** under the reply to `/webhook` and confirm.
 All previous URLs of the bot in the chat then stop working, so replace the URL in every webhook that uses it.
 
+When Telegram upgrades a group to a supergroup, the chat ID changes, and the webhook URLs of the group stop working.
+When a bot fails to send a message through such a URL, it warns the supergroup, at most once a day.
+Run `/webhook` in the supergroup, then update the URL in each affected webhook, keeping its query parameters.
+
 ## GitHub
 
 ### Setup
@@ -115,7 +119,7 @@ This bot is designed with privacy as a core principle. Here’s how data is hand
 - **Chat identifiers**:
   - Telegram chat IDs (numeric only) and timestamp of the last handled event
   - Issue time of the chat's webhook URL; the secret token in the URL is derived from it and is not stored
-  - Kind of webhook URLs the chat accepts, and the time of the last warning about a rejected webhook URL
+  - Kind of webhook URLs the chat accepts, and the times of the last attempts to warn the chat about a rejected webhook URL and about the upgrade of the group to a supergroup
   - A random revision marker that changes with every update of the record, to detect concurrent changes
   - Automatically removed if the bot is blocked by the chat
 - **GitLab pipeline and GitHub workflow run tracking**:
